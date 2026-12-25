@@ -1,0 +1,92 @@
+#!/bin/bash
+# Native Universal Swift Launcher for 7-Zip.app (Apple Silicon arm64 & Intel x86_64)
+# Supports macOS 14 Sonoma through macOS Golden Gate+ — Zero External Dependencies
+
+set -u
+
+CONTENTS_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+SOURCES_DIR="$CONTENTS_DIR/Resources/Sources"
+BUNDLE_BIN="$CONTENTS_DIR/MacOS/7-Zip-bin"
+CACHE_DIR="$HOME/Library/Caches/com.local.sevenzip.mac"
+CACHE_BIN="$CACHE_DIR/7-Zip-bin"
+LOG_DIR="$HOME/Library/Logs"
+mkdir -p "$LOG_DIR" 2>/dev/null || true
+LOG_FILE="$LOG_DIR/7-Zip.log"
+
+pick_existing_bin() {
+    if [ -x "$BUNDLE_BIN" ]; then
+        echo "$BUNDLE_BIN"
+        return 0
+    fi
+    if [ -x "$CACHE_BIN" ]; then
+        echo "$CACHE_BIN"
+        return 0
+    fi
+    return 1
+}
+
+needs_compile() {
+    local bin_path="$1"
+    if [ ! -x "$bin_path" ]; then
+        return 0
+    fi
+    for src in "$SOURCES_DIR"/*.swift; do
+        if [ -f "$src" ] && [ "$src" -nt "$bin_path" ]; then
+            return 0
+        fi
+    done
+    return 1
+}
+
+BIN_PATH="$(pick_existing_bin || true)"
+
+if [ -z "$BIN_PATH" ] || needs_compile "$BIN_PATH"; then
+    if ! command -v xcrun >/dev/null 2>&1 || ! xcrun --find swiftc >/dev/null 2>&1; then
+        osascript -e 'display dialog "Apple Command Line Tools (swiftc) are needed once to compile the native 7-Zip binary for your Mac.\n\nClick OK to run Install_7Zip.command or install Apple Command Line Tools." buttons {"OK"} default button "OK" with title "7-Zip for macOS" with icon caution' >/dev/null 2>&1 || true
+        xcode-select --install >/dev/null 2>&1 || true
+        exit 1
+    fi
+
+    TARGET_BIN="$BUNDLE_BIN"
+    if [ ! -w "$CONTENTS_DIR/MacOS" ]; then
+        mkdir -p "$CACHE_DIR"
+        TARGET_BIN="$CACHE_BIN"
+    fi
+
+    ARCH="$(uname -m)"
+    SDK_PATH="$(xcrun --show-sdk-path 2>/dev/null || true)"
+    SDK_ARGS=()
+    if [ -n "$SDK_PATH" ]; then
+        SDK_ARGS=(-sdk "$SDK_PATH")
+    fi
+
+    if ! xcrun swiftc \
+        -swift-version 5 \
+        -O \
+        -whole-module-optimization \
+        "${SDK_ARGS[@]}" \
+        -target "${ARCH}-apple-macos14.0" \
+        -framework AppKit \
+        -framework Foundation \
+        -framework ImageIO \
+        -framework UniformTypeIdentifiers \
+        -framework CryptoKit \
+        "$SOURCES_DIR"/*.swift \
+        -o "$TARGET_BIN" 2>"$LOG_FILE"; then
+        ERR_TAIL="$(tail -n 12 "$LOG_FILE" 2>/dev/null || true)"
+        osascript - "$ERR_TAIL" "$LOG_FILE" <<'APPLESCRIPT'
+on run argv
+    set errText to item 1 of argv
+    set logPath to item 2 of argv
+    display dialog ("7-Zip native build failed:" & linefeed & linefeed & errText & linefeed & linefeed & "Full log: " & logPath) buttons {"OK"} default button "OK" with title "7-Zip for macOS" with icon stop
+end run
+APPLESCRIPT
+        exit 1
+    fi
+
+    chmod +x "$TARGET_BIN"
+    codesign --force --sign - "$TARGET_BIN" >/dev/null 2>&1 || true
+    BIN_PATH="$TARGET_BIN"
+fi
+
+exec "$BIN_PATH" "$@"

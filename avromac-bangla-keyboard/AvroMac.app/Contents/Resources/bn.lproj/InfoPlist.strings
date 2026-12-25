@@ -1,0 +1,5 @@
+/* Localized Input Source & Mode Names for AvroMac */
+"CFBundleName" = "Avro Keyboard";
+"CFBundleDisplayName" = "Avro Keyboard";
+"com.avro.inputmethod.AvroMac" = "Avro Keyboard";
+"com.avro.inputmethod.AvroMac.phonetic" = "Avro Keyboard";

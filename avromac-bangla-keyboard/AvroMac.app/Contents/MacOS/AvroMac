@@ -1,0 +1,36 @@
+#!/bin/bash
+set -euo pipefail
+
+# Build a complete app for direct source launches. A standalone cached binary
+# cannot discover InputMethodKit's Info.plist, layouts or dictionaries.
+APP_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
+CACHE_DIR="$HOME/Library/Caches/com.avro.inputmethod.AvroMac"
+CACHE_APP="$CACHE_DIR/AvroMac.app"
+BIN_PATH="$CACHE_APP/Contents/MacOS/AvroMac"
+mkdir -p "$CACHE_DIR"
+
+if [[ ! -x "$BIN_PATH" ]] || [[ -n "$(find "$APP_DIR/Contents" -newer "$BIN_PATH" -print -quit)" ]]; then
+    if ! command -v xcrun >/dev/null 2>&1 || ! xcrun --find swiftc >/dev/null 2>&1; then
+        osascript -e 'display dialog "Please run AvroMac.command to install AvroMac and the Apple Command Line Tools." buttons {"OK"} with icon note with title "AvroMac"' >/dev/null 2>&1 || true
+        exit 1
+    fi
+    stage="$(mktemp -d "$CACHE_DIR/build.XXXXXX")"
+    trap 'rm -rf "$stage"' EXIT
+    app="$stage/AvroMac.app"
+    cp -R "$APP_DIR" "$app"
+    xattr -cr "$app" 2>/dev/null || true
+    xcrun swiftc -O -target "$(uname -m)-apple-macos14.0" \
+        -framework Cocoa -framework AppKit -framework InputMethodKit -framework ImageIO -lsqlite3 \
+        "$app/Contents/Resources/Sources/"*.swift -o "$stage/AvroMac"
+    rm -f "$app/Contents/MacOS/AvroMac"
+    mv "$stage/AvroMac" "$app/Contents/MacOS/AvroMac"
+    chmod 755 "$app/Contents/MacOS/AvroMac"
+    xattr -cr "$app" 2>/dev/null || true
+    codesign --force --sign - "$app"
+    if [[ -e "$CACHE_APP" ]]; then mv "$CACHE_APP" "$stage/old.app"; fi
+    mv "$app" "$CACHE_APP"
+    xattr -cr "$CACHE_APP" 2>/dev/null || true
+    rm -rf "$stage"
+    trap - EXIT
+fi
+exec "$BIN_PATH" "$@"

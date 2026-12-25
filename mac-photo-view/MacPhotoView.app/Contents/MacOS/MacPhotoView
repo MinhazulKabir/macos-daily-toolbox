@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+APP_NAME="MacPhotoView"
+MACOS_DIR="$(cd "$(dirname "$0")" && pwd)"
+CONTENTS_DIR="$(cd "$MACOS_DIR/.." && pwd)"
+APP_BUNDLE="$(cd "$CONTENTS_DIR/.." && pwd)"
+SRC_FILE="$CONTENTS_DIR/Resources/Sources/MacPhotoView.swift"
+CACHE_DIR="$HOME/Library/Caches/com.macphotoview.mac"
+CACHE_BIN="$CACHE_DIR/MacPhotoView-bin"
+LOG_FILE="$HOME/Library/Logs/${APP_NAME}.log"
+
+mkdir -p "$(dirname "$LOG_FILE")"
+
+if [[ -x "$CACHE_BIN" && "$CACHE_BIN" -nt "$SRC_FILE" ]]; then
+    exec "$CACHE_BIN" "$@"
+fi
+
+if ! command -v xcrun >/dev/null 2>&1 || ! xcrun --find swiftc >/dev/null 2>&1; then
+    osascript -e 'display dialog "Apple Command Line Tools (swiftc) are needed once to compile MacPhotoView natively on this Mac. Click OK to open Apple'\''s installer, then reopen MacPhotoView." buttons {"OK"} with icon note with title "MacPhotoView"' >/dev/null 2>&1 || true
+    xcode-select --install >/dev/null 2>&1 || true
+    exit 1
+fi
+
+ARCH="$(uname -m)"
+mkdir -p "$CACHE_DIR"
+echo "[$(date)] Compiling native $APP_NAME 2.2.0 ($ARCH)..." >> "$LOG_FILE"
+if ! xcrun swiftc \
+    -O \
+    -swift-version 5 \
+    -target "${ARCH}-apple-macos14.0" \
+    "$SRC_FILE" \
+    -framework AppKit \
+    -framework CoreImage \
+    -framework ImageIO \
+    -framework UniformTypeIdentifiers \
+    -o "$CACHE_BIN" >> "$LOG_FILE" 2>&1; then
+    osascript -e 'display dialog "MacPhotoView failed to build. See ~/Library/Logs/MacPhotoView.log for details." buttons {"OK"} with icon stop with title "MacPhotoView"' >/dev/null 2>&1 || true
+    exit 1
+fi
+
+chmod +x "$CACHE_BIN"
+xattr -cr "$CACHE_BIN" 2>/dev/null || true
+codesign --force --sign - "$CACHE_BIN" 2>/dev/null || true
+xattr -cr "$APP_BUNDLE" 2>/dev/null || true
+exec "$CACHE_BIN" "$@"

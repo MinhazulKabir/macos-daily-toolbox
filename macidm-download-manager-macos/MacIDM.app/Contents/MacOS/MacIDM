@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+APP_NAME="MacIDM"
+BUNDLE_ID="com.macidm.downloadmanager"
+MACOS_DIR="$(cd "$(dirname "$0")" && pwd)"
+CONTENTS_DIR="$(cd "$MACOS_DIR/.." && pwd)"
+APP_BUNDLE="$(cd "$CONTENTS_DIR/.." && pwd)"
+SOURCES_DIR="$CONTENTS_DIR/Resources/Sources"
+CACHE_DIR="$HOME/Library/Caches/$BUNDLE_ID"
+CACHE_BIN="$CACHE_DIR/MacIDM-bin"
+LOG_FILE="$HOME/Library/Logs/${APP_NAME}.log"
+
+mkdir -p "$(dirname "$LOG_FILE")"
+
+NEEDS_BUILD=0
+if [[ ! -x "$CACHE_BIN" ]]; then
+    NEEDS_BUILD=1
+else
+    for f in "$SOURCES_DIR"/*.swift; do
+        if [[ "$f" -nt "$CACHE_BIN" ]]; then
+            NEEDS_BUILD=1
+            break
+        fi
+    done
+fi
+
+if [[ "$NEEDS_BUILD" -eq 0 ]]; then
+    exec "$CACHE_BIN" "$@"
+fi
+
+if ! command -v xcrun >/dev/null 2>&1 || ! xcrun --find swiftc >/dev/null 2>&1; then
+    osascript -e 'display dialog "Apple Command Line Tools (swiftc) are needed once to compile MacIDM natively on this Mac. Click OK to open Apple'\''s installer, then reopen MacIDM." buttons {"OK"} with icon note with title "MacIDM"' >/dev/null 2>&1 || true
+    xcode-select --install >/dev/null 2>&1 || true
+    exit 1
+fi
+
+ARCH="$(uname -m)"
+mkdir -p "$CACHE_DIR"
+echo "[$(date)] Compiling native $APP_NAME 2.0.0 ($ARCH)..." >> "$LOG_FILE"
+if ! xcrun swiftc \
+    -O \
+    -swift-version 5 \
+    -target "${ARCH}-apple-macos14.0" \
+    "$SOURCES_DIR"/*.swift \
+    -framework AppKit \
+    -framework ImageIO \
+    -framework UniformTypeIdentifiers \
+    -o "$CACHE_BIN" >> "$LOG_FILE" 2>&1; then
+    osascript -e 'display dialog "MacIDM failed to build. See ~/Library/Logs/MacIDM.log for details." buttons {"OK"} with icon stop with title "MacIDM"' >/dev/null 2>&1 || true
+    exit 1
+fi
+
+chmod +x "$CACHE_BIN"
+xattr -cr "$CACHE_BIN" 2>/dev/null || true
+codesign --force --sign - "$CACHE_BIN" 2>/dev/null || true
+xattr -cr "$APP_BUNDLE" 2>/dev/null || true
+exec "$CACHE_BIN" "$@"
